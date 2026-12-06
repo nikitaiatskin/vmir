@@ -1,0 +1,17 @@
+# AC-2.4, AC-5.4 (empty states): every tab opens and shows its empty state copy.
+appId: com.nikitaiatskin.hanger
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Your wardrobe is empty.*"
+    timeout: 30000
+- tapOn: "Outfits"
+- assertVisible: "Combine your clothes into outfits."
+- tapOn: "Stats"
+- assertVisible: "Log what you wear.*"
+- tapOn: "Wardrobe"
+- tapOn:
+    id: "settings"
+- assertVisible: "Apple Intelligence"
+- assertVisible: "On — item details are suggested on this iPhone."

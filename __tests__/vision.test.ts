@@ -105,3 +105,17 @@ describe('withTimeout', () => {
     jest.useRealTimers();
   });
 });
+
+describe('fake vision (E2E mode)', () => {
+  it('produces a valid suggestion through the same validation as the real module', async () => {
+    const { fakeHangerVision } = jest.requireActual<
+      typeof import('../modules/hanger-vision/src/fake')
+    >('../modules/hanger-vision/src/fake');
+    Object.assign(mockNative, fakeHangerVision);
+    await expect(suggestItem('file://x.png', ['#1F2A44'])).resolves.toEqual({
+      category: 'top',
+      name: 'Navy shirt',
+      seasons: ['autumn', 'winter'],
+    });
+  });
+});

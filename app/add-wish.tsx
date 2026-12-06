@@ -218,6 +218,7 @@ export default function AddWishScreen() {
           <View style={{ flex: 1 }}>
             <Field
               label={`Price (${draft.currency})`}
+              testID="wish-price"
               placeholder="89.00"
               keyboardType="decimal-pad"
               value={draft.price}
@@ -230,6 +231,7 @@ export default function AddWishScreen() {
         <View style={{ gap: space.s }}>
           <Field
             label="Link"
+            testID="wish-link"
             placeholder="https://…"
             autoCapitalize="none"
             keyboardType="url"
@@ -271,6 +273,7 @@ export default function AddWishScreen() {
       >
         <Button
           label="Add to wishlist"
+          testID="save-wish"
           onPress={save}
           loading={create.isPending}
           disabled={!!busy}

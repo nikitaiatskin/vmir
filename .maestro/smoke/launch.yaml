@@ -1,0 +1,10 @@
+# AC-0.1 (boot part): the app starts on iOS, JS and all native modules load,
+# and the auth gate shows either the wardrobe or a clear connection error — never a crash.
+appId: com.nikitaiatskin.hanger
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Wardrobe|Your wardrobe is empty.*|We couldn.t connect.*"
+    timeout: 30000
+- takeScreenshot: smoke-launch

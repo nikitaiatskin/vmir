@@ -49,6 +49,7 @@ export default function WardrobeScreen() {
         headerRight: () => (
           <Pressable
             accessibilityLabel="Settings"
+            testID="settings"
             onPress={() => router.push('/settings')}
             hitSlop={12}
           >

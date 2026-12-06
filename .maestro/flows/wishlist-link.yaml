@@ -1,0 +1,27 @@
+# AC-0.1, AC-3.1, AC-4.1: first launch signs in anonymously, a wish added by link
+# lands in "Waiting" with the default 14-day countdown and its price.
+appId: com.nikitaiatskin.hanger
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Your wardrobe is empty.*"
+    timeout: 30000
+- tapOn: "Wishlist"
+- tapOn: "Add to wishlist"
+- tapOn: "Outerwear"
+- tapOn:
+    id: "wish-link"
+- inputText: "https://www.cos.com/sk/relaxed-wool-coat"
+- tapOn:
+    id: "wish-price"
+- inputText: "149"
+- hideKeyboard
+- tapOn:
+    id: "save-wish"
+- extendedWaitUntil:
+    visible: "Waiting"
+    timeout: 15000
+- assertVisible: "14 days left"
+- assertVisible: ".*€149.*"
+- takeScreenshot: wishlist-after-add

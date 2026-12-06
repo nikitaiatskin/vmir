@@ -142,7 +142,7 @@ export default function WishlistScreen() {
         />
       )}
       {data?.length ? (
-        <Fab label="Add to wishlist" onPress={() => router.push('/add-wish')} />
+        <Fab label="Add to wishlist" testID="add-wish" onPress={() => router.push('/add-wish')} />
       ) : null}
     </View>
   );

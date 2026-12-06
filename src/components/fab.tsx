@@ -4,12 +4,21 @@ import { Pressable } from 'react-native';
 import { useTheme } from '@/theme';
 
 /** Floating "+" button (DESIGN.md §5 FAB). */
-export function Fab({ label, onPress }: { label: string; onPress: () => void }) {
+export function Fab({
+  label,
+  onPress,
+  testID,
+}: {
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}) {
   const { colors } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      testID={testID}
       onPress={onPress}
       style={({ pressed }) => ({
         position: 'absolute',

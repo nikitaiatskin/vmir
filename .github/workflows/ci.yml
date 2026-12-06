@@ -35,10 +35,98 @@ jobs:
       - run: supabase db start
       - run: supabase test db
 
+  ios:
+    name: iOS build (Xcode) and simulator E2E
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      # Without a test backend the app starts against an unreachable URL; the smoke test
+      # still proves that it builds, launches and shows the connection error instead of crashing.
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL || 'http://127.0.0.1:9' }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY || 'ci-placeholder' }}
+      EXPO_PUBLIC_FAKE_VISION: '1'
+      HAS_E2E_BACKEND: ${{ secrets.E2E_SUPABASE_URL != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Prebuild native project (includes pod install)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Build for the simulator (Release, JS bundled)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/Hanger.xcworkspace -scheme Hanger \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+
+      # Compiler errors become public annotations, so they can be read from the
+      # check-run API without downloading logs (used by agents working on this repo).
+      - name: Report compiler errors
+        if: failure()
+        run: |
+          grep -E ": (fatal )?error: " xcodebuild.log | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -40 |
+            while IFS= read -r line; do echo "::error title=xcodebuild::$line"; done
+
+      - name: Boot simulator and install the app
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          print(next(x['udid'] for k, v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/Hanger.app
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Smoke test (no backend needed)
+        run: maestro --device "$SIM_UDID" test .maestro/smoke --format junit --output maestro-smoke.xml
+
+      - name: E2E flows (needs E2E_SUPABASE_URL / E2E_SUPABASE_ANON_KEY secrets)
+        if: env.HAS_E2E_BACKEND == 'true'
+        run: maestro --device "$SIM_UDID" test .maestro/flows --format junit --output maestro-flows.xml
+
+      - name: Report E2E failures
+        if: failure()
+        run: |
+          for f in maestro-*.xml; do
+            [ -f "$f" ] || continue
+            python3 - "$f" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          for case in ET.parse(sys.argv[1]).iter('testcase'):
+              for fail in list(case.iter('failure')) + list(case.iter('error')):
+                  msg = (fail.get('message') or fail.text or '').strip().replace('\n', ' ')[:300]
+                  print(f"::error title=E2E {case.get('name')}::{msg}")
+          PY
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-e2e
+          path: |
+            xcodebuild.log
+            maestro-*.xml
+            ~/.maestro/tests/**
+          if-no-files-found: ignore
+
   deploy:
     name: Apply migrations and publish update
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [checks, database]
+    needs: [checks, database, ios]
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
