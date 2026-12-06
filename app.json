@@ -43,6 +43,20 @@
             "deploymentTarget": "17.0"
           }
         }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsWebPageWithMaxCount": 1,
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsImageWithMaxCount": 1
+          },
+          "iosShareExtensionName": "Save to Hanger",
+          "iosAppGroupIdentifier": "group.com.nikitaiatskin.hanger",
+          "disableAndroid": true
+        }
       ]
     ]
   }

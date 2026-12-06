@@ -26,17 +26,21 @@ type Photo = { photoUri: string; cutoutUri: string | null; colors: string[] };
  * `hanger://add-wish?url=…` opens this screen with the link filled in.
  */
 export default function AddWishScreen() {
-  const params = useLocalSearchParams<{ url?: string }>();
+  const params = useLocalSearchParams<{ url?: string; title?: string; image?: string }>();
   const { colors, space, radius } = useTheme();
   const settings = useSettings();
   const create = useCreateWish();
   const [draft, setDraft] = useState<WishDraft>(() => {
     const d = emptyWish(settings.defaultCooloff);
-    return params.url ? { ...d, url: params.url, shop: shopFromUrl(params.url) } : d;
+    return {
+      ...d,
+      ...(params.url ? { url: params.url, shop: shopFromUrl(params.url) } : {}),
+      ...(params.title ? { name: params.title.slice(0, 80) } : {}),
+    };
   });
   const [errors, setErrors] = useState<Partial<Record<keyof WishDraft, string>>>({});
   const [photo, setPhoto] = useState<Photo | null>(null);
-  const [busy, setBusy] = useState<null | 'photo' | 'screenshot'>(null);
+  const [busy, setBusy] = useState<null | 'photo' | 'screenshot'>(params.image ? 'photo' : null);
   const [suggested, setSuggested] = useState<Partial<Record<keyof WishDraft, boolean>>>({});
   const sizeHint = useBrandSizeHint(draft.brand, draft.category);
   const latest = useRef(draft);
@@ -50,10 +54,10 @@ export default function AddWishScreen() {
     setSuggested((s) => ({ ...s, [k]: false }));
   };
 
-  const addPhoto = async (kind: 'photo' | 'screenshot', source: 'camera' | 'library') => {
-    const [picked] = await pickPhotos(source, { multiple: false });
-    if (!picked) return;
-    setBusy(kind);
+  const processImage = async (
+    kind: 'photo' | 'screenshot',
+    picked: { uri: string; width?: number; height?: number },
+  ) => {
     try {
       const prepared = await prepareForUpload(picked.uri, picked.width, picked.height);
       // For screenshots, read text from the full-resolution original.
@@ -87,6 +91,23 @@ export default function AddWishScreen() {
       setBusy(null);
     }
   };
+
+  const addPhoto = async (kind: 'photo' | 'screenshot', source: 'camera' | 'library') => {
+    const [picked] = await pickPhotos(source, { multiple: false });
+    if (!picked) return;
+    setBusy(kind);
+    await processImage(kind, picked);
+  };
+
+  // An image shared from another app (US-3.2) is processed like a picked photo.
+  const sharedImage = params.image;
+  const processRef = useRef(processImage);
+  useEffect(() => {
+    processRef.current = processImage;
+  });
+  useEffect(() => {
+    if (sharedImage) void processRef.current('photo', { uri: sharedImage });
+  }, [sharedImage]);
 
   const pasteLink = async () => {
     const text = (await Clipboard.getStringAsync()).trim();

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
+import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
@@ -8,6 +9,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { EmptyState, Loading } from '@/components/ui';
 import { useWishes } from '@/api/wishes';
+import { sharedWishFromIntent } from '@/features/share';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { syncCooloffReminders } from '@/lib/notifications';
 import { useTheme } from '@/theme';
@@ -29,6 +31,28 @@ function ReminderBridge() {
   return null;
 }
 
+/** Opens "Add to wishlist" with whatever was shared from Safari or another app (US-3.2). */
+function ShareBridge() {
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
+
+  useEffect(() => {
+    if (!hasShareIntent) return;
+    const shared = sharedWishFromIntent(shareIntent);
+    resetShareIntent();
+    if (!shared) return;
+    router.push({
+      pathname: '/add-wish',
+      params: {
+        ...(shared.url ? { url: shared.url } : {}),
+        ...(shared.title ? { title: shared.title } : {}),
+        ...(shared.imagePath ? { image: shared.imagePath } : {}),
+      },
+    });
+  }, [hasShareIntent, shareIntent, resetShareIntent]);
+
+  return null;
+}
+
 function AuthGate() {
   const auth = useAuth();
   const { colors } = useTheme();
@@ -45,6 +69,7 @@ function AuthGate() {
   return (
     <>
       <ReminderBridge />
+      <ShareBridge />
       <Stack
         screenOptions={{
           contentStyle: { backgroundColor: colors.bg },
@@ -53,6 +78,7 @@ function AuthGate() {
           headerStyle: { backgroundColor: colors.bg },
         }}
       >
+        <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="add-item" options={{ presentation: 'modal', title: 'Add item' }} />
         <Stack.Screen
@@ -76,13 +102,16 @@ export default function RootLayout() {
   const { dark } = useTheme();
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <StatusBar style={dark ? 'light' : 'dark'} />
-          <AuthGate />
-        </AuthProvider>
-      </QueryClientProvider>
-    </GestureHandlerRootView>
+    // ShareIntentProvider must be the outermost provider (expo-share-intent docs).
+    <ShareIntentProvider>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <StatusBar style={dark ? 'light' : 'dark'} />
+            <AuthGate />
+          </AuthProvider>
+        </QueryClientProvider>
+      </GestureHandlerRootView>
+    </ShareIntentProvider>
   );
 }
