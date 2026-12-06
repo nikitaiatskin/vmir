@@ -39,3 +39,17 @@ describe('EmptyState', () => {
     expect(onAction).toHaveBeenCalled();
   });
 });
+
+describe('Chips (AC-1.6.1)', () => {
+  it('selecting a selected chip clears the filter', async () => {
+    const { Chips } = jest.requireActual<typeof import('@/components/ui')>('@/components/ui');
+    const onChange = jest.fn();
+    const options = [{ value: 'top', label: 'Tops' }] as const;
+    const { rerender } = await render(<Chips options={options} value={null} onChange={onChange} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Tops' }));
+    expect(onChange).toHaveBeenLastCalledWith('top');
+    await rerender(<Chips options={options} value="top" onChange={onChange} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Tops' }));
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+});

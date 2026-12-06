@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { colorsAfterReprocess } from '@/features/items';
 import { extractColors, removeBackground } from '@/features/vision';
 import { downloadToCache, newImagePath, removeImages, uploadImage } from '@/lib/images';
 import { supabase } from '@/lib/supabase';
@@ -91,7 +92,7 @@ export function useDeleteItem() {
   });
 }
 
-/** "Retry" for items whose background removal failed (SPEC §3 step 2). */
+/** "Retry" for items whose background removal failed (ARCHITECTURE §4.2 step 2). */
 export function useRetryCutout() {
   const qc = useQueryClient();
   return useMutation({
@@ -101,7 +102,7 @@ export function useRetryCutout() {
       if (!cutout) throw new Error('No subject found');
       const path = newImagePath(item.user_id, 'png', 'cutout-');
       await uploadImage('item-photos', path, cutout);
-      const colors = item.colors_edited ? item.colors : await extractColors(cutout);
+      const colors = colorsAfterReprocess(item, await extractColors(cutout));
       const { error } = await supabase
         .from('items')
         .update({ cutout_path: path, processing_status: 'done', colors })

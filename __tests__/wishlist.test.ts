@@ -72,6 +72,16 @@ describe('cool-off', () => {
     expect(reminderDate('2026-11-20T10:00:00', now)).toBeNull();
   });
 
+  it('AC-4.4.1: €89 + €40 skipped, €50 bought → €129 saved', () => {
+    expect(
+      moneySaved([
+        { price_cents: 8900, decision: 'skipped' },
+        { price_cents: 4000, decision: 'skipped' },
+        { price_cents: 5000, decision: 'bought' },
+      ]),
+    ).toBe(12900);
+  });
+
   it('sums money saved from skipped wishes (US-4.4)', () => {
     expect(
       moneySaved([

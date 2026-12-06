@@ -49,14 +49,20 @@ describe('sharedWishFromIntent (US-3.2)', () => {
   });
 
   it('ignores shares without a link or an image', () => {
-    expect(sharedWishFromIntent({ webUrl: null, text: 'hello', meta: null, files: null })).toBeNull();
+    expect(
+      sharedWishFromIntent({ webUrl: null, text: 'hello', meta: null, files: null }),
+    ).toBeNull();
   });
 });
 
 describe('cleanPageTitle', () => {
   it('drops the shop suffix', () => {
-    expect(cleanPageTitle('Linen shirt | Zara Slovakia', 'https://www.zara.com/sk/x')).toBe('Linen shirt');
-    expect(cleanPageTitle('Nike Air Max 90 – Zalando.sk', 'https://www.zalando.sk/x')).toBe('Nike Air Max 90');
+    expect(cleanPageTitle('Linen shirt | Zara Slovakia', 'https://www.zara.com/sk/x')).toBe(
+      'Linen shirt',
+    );
+    expect(cleanPageTitle('Nike Air Max 90 – Zalando.sk', 'https://www.zalando.sk/x')).toBe(
+      'Nike Air Max 90',
+    );
   });
   it('keeps titles without a suffix and limits length', () => {
     expect(cleanPageTitle('Wool scarf', 'https://example.com')).toBe('Wool scarf');

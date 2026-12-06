@@ -93,3 +93,41 @@ describe('findBrandSize', () => {
     expect(findBrandSize(sizes, "Levi's", 'top')).toBeNull();
   });
 });
+
+describe('applySuggestion (AC-1.8.1, AC-1.8.2)', () => {
+  const { applySuggestion } =
+    jest.requireActual<typeof import('@/features/items')>('@/features/items');
+  const ai = { category: 'top' as const, name: 'Navy shirt', seasons: ['autumn' as const] };
+
+  it('fills untouched fields and marks them as suggested', () => {
+    const r = applySuggestion(emptyItemForm, new Set(), ai);
+    expect(r.draft).toMatchObject({ category: 'top', name: 'Navy shirt', seasons: ['autumn'] });
+    expect(r.marks).toEqual({ category: true, name: true, seasons: true });
+  });
+
+  it('never overwrites a field the user already changed', () => {
+    const draft = { ...emptyItemForm, category: 'shoes' as const };
+    const r = applySuggestion(draft, new Set(['category'] as const), ai);
+    expect(r.draft.category).toBe('shoes');
+    expect(r.marks.category).toBe(false);
+    expect(r.draft.name).toBe('Navy shirt');
+  });
+
+  it('does not mark an empty name or empty seasons', () => {
+    const r = applySuggestion(emptyItemForm, new Set(), { ...ai, name: ' ', seasons: [] });
+    expect(r.marks).toEqual({ category: true, name: false, seasons: false });
+  });
+});
+
+describe('colorsAfterReprocess (AC-1.5.2)', () => {
+  const { colorsAfterReprocess } =
+    jest.requireActual<typeof import('@/features/items')>('@/features/items');
+  it('keeps colours the user edited', () => {
+    expect(colorsAfterReprocess({ colors: ['#111111'], colors_edited: true }, ['#FFFFFF'])).toEqual(
+      ['#111111'],
+    );
+    expect(
+      colorsAfterReprocess({ colors: ['#111111'], colors_edited: false }, ['#FFFFFF']),
+    ).toEqual(['#FFFFFF']);
+  });
+});

@@ -10,7 +10,12 @@ import { insertItem, itemKeys } from '@/api/items';
 import { Shimmer } from '@/components/item-image';
 import { ItemForm, type SuggestedFields } from '@/components/item-form';
 import { Button, T } from '@/components/ui';
-import { emptyItemForm, formToColumns, type ItemFormDraft } from '@/features/items';
+import {
+  applySuggestion,
+  emptyItemForm,
+  formToColumns,
+  type ItemFormDraft,
+} from '@/features/items';
 import { processPhoto, suggestFor, type ProcessedPhoto } from '@/features/process-photo';
 import { newImagePath, uploadImage } from '@/lib/images';
 import { pickPhotos, type Picked } from '@/lib/pick-photos';
@@ -111,18 +116,10 @@ function PhotoEditor({
       setThinking(false);
       if (!ai) return;
       // Only fill fields the user has not edited yet; mark them as suggested (US-1.8).
-      const t = touched.current;
-      const marks: SuggestedFields = {
-        category: !t.has('category'),
-        name: !t.has('name') && !!ai.name,
-        seasons: !t.has('seasons') && ai.seasons.length > 0,
-      };
-      setDraft((d) => ({
-        ...d,
-        ...(marks.category ? { category: ai.category } : {}),
-        ...(marks.name ? { name: ai.name } : {}),
-        ...(marks.seasons ? { seasons: ai.seasons } : {}),
-      }));
+      // Marks depend only on which fields were touched, so they can be computed up front.
+      const touchedNow = new Set(touched.current);
+      const { marks } = applySuggestion(emptyItemForm, touchedNow, ai);
+      setDraft((d) => applySuggestion(d, touchedNow, ai).draft);
       setSuggested((s) => ({ ...s, ...marks }));
     })();
     return () => {

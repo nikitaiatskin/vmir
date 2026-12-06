@@ -18,11 +18,14 @@ import { readShopScreenshot, removeBackground, suggestItem, withTimeout } from '
 beforeEach(() => jest.resetAllMocks());
 
 describe('suggestItem', () => {
-  it('returns null without Apple Intelligence (US-1.9)', async () => {
-    mockNative.aiAvailability.mockResolvedValue('notSupported');
-    await expect(suggestItem('file://x.png', [])).resolves.toBeNull();
-    expect(mockNative.tagItem).not.toHaveBeenCalled();
-  });
+  it.each(['notSupported', 'turnedOff', 'notReady'])(
+    'makes no AI call when Apple Intelligence is %s (AC-1.9.1)',
+    async (status) => {
+      mockNative.aiAvailability.mockResolvedValue(status);
+      await expect(suggestItem('file://x.png', [])).resolves.toBeNull();
+      expect(mockNative.tagItem).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns a validated suggestion', async () => {
     mockNative.aiAvailability.mockResolvedValue('available');

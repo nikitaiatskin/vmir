@@ -111,3 +111,38 @@ export function itemTitle(item: Pick<ItemRow, 'name' | 'brand' | 'category'>): s
   const cat = item.category.charAt(0).toUpperCase() + item.category.slice(1);
   return item.brand ? `${item.brand} ${item.category}` : cat;
 }
+
+export type Suggestion = { category: ItemCategory; name: string; seasons: Season[] };
+
+/**
+ * Applies an AI suggestion to the form (SPEC §1.4): only fields the user has not touched
+ * are filled, and every filled field is returned in `marks` for the "✨ Suggested" badge.
+ */
+export function applySuggestion(
+  draft: ItemFormDraft,
+  touched: ReadonlySet<keyof ItemFormDraft>,
+  ai: Suggestion,
+): { draft: ItemFormDraft; marks: Partial<Record<keyof ItemFormDraft, boolean>> } {
+  const marks = {
+    category: !touched.has('category'),
+    name: !touched.has('name') && ai.name.trim().length > 0,
+    seasons: !touched.has('seasons') && ai.seasons.length > 0,
+  };
+  return {
+    draft: {
+      ...draft,
+      ...(marks.category ? { category: ai.category } : {}),
+      ...(marks.name ? { name: ai.name } : {}),
+      ...(marks.seasons ? { seasons: ai.seasons } : {}),
+    },
+    marks,
+  };
+}
+
+/** Colours after background removal is retried: user-edited colours are kept (AC-1.5.2). */
+export function colorsAfterReprocess(
+  item: Pick<ItemRow, 'colors' | 'colors_edited'>,
+  detected: string[],
+): string[] {
+  return item.colors_edited ? item.colors : detected;
+}
