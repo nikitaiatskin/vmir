@@ -54,6 +54,9 @@ jobs:
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL || 'http://127.0.0.1:9' }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY || 'ci-placeholder' }}
       EXPO_PUBLIC_FAKE_VISION: '1'
+      # The XCTest driver needs longer than Maestro's default to start on a cold CI simulator.
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
       HAS_E2E_BACKEND: ${{ secrets.E2E_SUPABASE_URL != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +99,23 @@ jobs:
           xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/Hanger.app
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
 
+      # Independent of Maestro: the app must start and still be alive after 20 s.
+      - name: Launch check (app starts and does not crash)
+        run: |
+          xcrun simctl launch "$SIM_UDID" com.nikitaiatskin.hanger
+          sleep 20
+          xcrun simctl io "$SIM_UDID" screenshot launch-check.png
+          if xcrun simctl spawn "$SIM_UDID" launchctl list | grep -q com.nikitaiatskin.hanger; then
+            echo "App is running after 20 s"
+          else
+            echo "::error title=Launch check::Hanger is not running 20 s after launch (crash on start)"
+            xcrun simctl spawn "$SIM_UDID" log show --last 2m --style compact --predicate 'process == "Hanger"' 2>/dev/null |
+              grep -iE "error|exception|fatal|crash|unhandled" | tail -n 20 |
+              while IFS= read -r l; do echo "::error title=App log::${l:0:400}"; done
+            exit 1
+          fi
+          xcrun simctl terminate "$SIM_UDID" com.nikitaiatskin.hanger || true
+
       - name: Install Maestro
         run: |
           curl -fsSL "https://get.maestro.mobile.dev" | bash
@@ -118,7 +138,9 @@ jobs:
         run: |
           for f in maestro-*.log; do
             [ -f "$f" ] || continue
-            grep -vE '^[[:space:]]*$' "$f" | tail -n 25 | while IFS= read -r l; do echo "::error title=$f::$l"; done
+            { grep -E "Exception|Error|Caused by|FAILED|Failed|timed out|Timeout|not found|Assertion" "$f" | grep -vE '^[[:space:]]+at ' | head -n 15
+              grep -vE '^[[:space:]]*$|^[[:space:]]+at ' "$f" | tail -n 10; } |
+              while IFS= read -r l; do echo "::error title=$f::${l:0:400}"; done
           done
           TEXTS=$(maestro --device "$SIM_UDID" hierarchy 2>/dev/null | python3 -c "
           import json, sys
@@ -157,6 +179,7 @@ jobs:
             xcodebuild.log
             maestro-*.xml
             maestro-*.log
+            launch-check.png
             ~/.maestro/tests/**
           if-no-files-found: ignore
 
