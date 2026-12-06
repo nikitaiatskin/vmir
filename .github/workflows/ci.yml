@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, typecheck, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test -- --ci
+
+  database:
+    name: Migrations and RLS tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0 # keep in sync with the "supabase" devDependency
+      - name: Start database and apply migrations
+        run: |
+          set -o pipefail
+          supabase db start 2>&1 | tee db.log
+      - name: RLS tests
+        run: |
+          set -o pipefail
+          supabase test db 2>&1 | tee -a db.log
+      - name: Report database errors
+        if: failure()
+        run: tail -n 40 db.log | grep -v '^[[:space:]]*$' | while IFS= read -r l; do echo "::error title=supabase::$l"; done
+
+  ios:
+    name: iOS build (Xcode) and simulator E2E
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      # Without a test backend the app starts against an unreachable URL; the smoke test
+      # still proves that it builds, launches and shows the connection error instead of crashing.
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL || 'http://127.0.0.1:9' }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY || 'ci-placeholder' }}
+      EXPO_PUBLIC_FAKE_VISION: '1'
+      # The XCTest driver needs longer than Maestro's default to start on a cold CI simulator.
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '240000'
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      HAS_E2E_BACKEND: ${{ secrets.E2E_SUPABASE_URL != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Prebuild native project (includes pod install)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Build for the simulator (Release, JS bundled)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/Hanger.xcworkspace -scheme Hanger \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+
+      # Compiler errors become public annotations, so they can be read from the
+      # check-run API without downloading logs (used by agents working on this repo).
+      - name: Report compiler errors
+        if: failure()
+        run: |
+          grep -E ": (fatal )?error: " xcodebuild.log | sed "s#$GITHUB_WORKSPACE/##" | sort -u | head -40 |
+            while IFS= read -r line; do echo "::error title=xcodebuild::$line"; done
+
+      - name: Boot simulator and install the app
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          print(next(x['udid'] for k, v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/Hanger.app
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      # Independent of Maestro: the app must start and still be alive after 20 s.
+      - name: Launch check (app starts and does not crash)
+        run: |
+          xcrun simctl launch "$SIM_UDID" com.nikitaiatskin.hanger
+          sleep 20
+          xcrun simctl io "$SIM_UDID" screenshot launch-check.png
+          if xcrun simctl spawn "$SIM_UDID" launchctl list | grep -q com.nikitaiatskin.hanger; then
+            echo "App is running after 20 s"
+          else
+            echo "::error title=Launch check::Hanger is not running 20 s after launch (crash on start)"
+            xcrun simctl spawn "$SIM_UDID" log show --last 2m --style compact --predicate 'process == "Hanger"' 2>/dev/null |
+              grep -iE "error|exception|fatal|crash|unhandled" | tail -n 20 |
+              while IFS= read -r l; do echo "::error title=App log::${l:0:400}"; done
+            exit 1
+          fi
+          xcrun simctl terminate "$SIM_UDID" com.nikitaiatskin.hanger || true
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Smoke test (no backend needed)
+        run: |
+          set -o pipefail
+          maestro --device "$SIM_UDID" test .maestro/smoke --format junit --output maestro-smoke.xml 2>&1 | tee maestro-smoke.log
+
+      - name: E2E flows (needs E2E_SUPABASE_URL / E2E_SUPABASE_ANON_KEY secrets)
+        if: env.HAS_E2E_BACKEND == 'true'
+        run: |
+          set -o pipefail
+          maestro --device "$SIM_UDID" test .maestro/flows --format junit --output maestro-flows.xml 2>&1 | tee maestro-flows.log
+
+      # What was on screen, what Maestro said and what the app logged — as public annotations.
+      - name: Report E2E failures
+        if: failure() && env.SIM_UDID != ''
+        run: |
+          for f in maestro-*.log; do
+            [ -f "$f" ] || continue
+            { grep -E "Exception|Error|Caused by|FAILED|Failed|timed out|Timeout|not found|Assertion" "$f" | grep -vE '^[[:space:]]+at ' | head -n 15
+              grep -vE '^[[:space:]]*$|^[[:space:]]+at ' "$f" | tail -n 10; } |
+              while IFS= read -r l; do echo "::error title=$f::${l:0:400}"; done
+          done
+          TEXTS=$(maestro --device "$SIM_UDID" hierarchy 2>/dev/null | python3 -c "
+          import json, sys
+          out = []
+          def walk(n):
+              a = n.get('attributes', {})
+              for k in ('text', 'accessibilityText', 'hintText'):
+                  v = (a.get(k) or '').strip()
+                  if v and v not in out:
+                      out.append(v)
+              for c in n.get('children', []):
+                  walk(c)
+          try:
+              walk(json.load(sys.stdin))
+          except Exception as e:
+              out.append(f'hierarchy unavailable: {e}')
+          print(' | '.join(out)[:900])")
+          echo "::error title=Screen texts::$TEXTS"
+          if xcrun simctl spawn "$SIM_UDID" launchctl list | grep -q com.nikitaiatskin.hanger; then
+            echo "::error title=App process::running"
+          else
+            echo "::error title=App process::not running (crashed or never started)"
+          fi
+          xcrun simctl spawn "$SIM_UDID" log show --last 10m --style compact \
+            --predicate 'process == "Hanger"' 2>/dev/null |
+            grep -iE "error|exception|fatal|crash|unhandled|invariant|redbox" | tail -n 20 |
+            while IFS= read -r l; do echo "::error title=App log::${l:0:400}"; done
+          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i hanger | head -3 |
+            while IFS= read -r l; do echo "::error title=Crash report::$l"; done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-e2e
+          path: |
+            xcodebuild.log
+            maestro-*.xml
+            maestro-*.log
+            launch-check.png
+            ~/.maestro/tests/**
+          if-no-files-found: ignore
+
+  deploy:
+    name: Apply migrations and publish update
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [checks, database, ios]
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+      - name: Apply migrations
+        if: env.SUPABASE_PROJECT_REF != ''
+        run: |
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          supabase db push
+      - uses: actions/setup-node@v4
+        if: env.EXPO_TOKEN != ''
+        with:
+          node-version: 22
+          cache: npm
+      - uses: expo/expo-github-action@v8
+        if: env.EXPO_TOKEN != ''
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Publish EAS Update
+        if: env.EXPO_TOKEN != ''
+        run: |
+          npm ci
+          eas update --channel main --message "${{ github.event.head_commit.message }}" --non-interactive

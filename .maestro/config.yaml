@@ -1,0 +1,5 @@
+# Maestro E2E tests (run on the iOS simulator in CI, see .github/workflows/ci.yml).
+# smoke/: no backend needed. flows/: need a Supabase test project (E2E_SUPABASE_* secrets).
+flows:
+  - smoke/*
+  - flows/*

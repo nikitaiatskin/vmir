@@ -1,4 +1,4 @@
-# DESIGN — Hanger visual design
+# STYLEGUIDE — Hanger visual style
 
 The clothes are the colour. The interface stays quiet, light and editorial, like a clean fashion lookbook, so that the user's items stand out.
 

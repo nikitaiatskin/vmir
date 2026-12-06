@@ -1,247 +1,228 @@
-# SPEC — Hanger technical specification
+# SPEC — Hanger functional specification
 
-This document describes **how** the MVP from `project.md` is built: data model, security, screens, flows and business rules. If code and this spec disagree, fix one of them in the same PR.
+This document defines **what the app does**: behaviour of every feature, rules and formulas, states, edge cases and non-functional requirements.
+- **Why** and for whom, user stories and their **acceptance criteria (AC-x.y)**: [`project.md`](project.md)
+- **How** it is built (data model, native module, CI): [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- **How** it looks: [`STYLEGUIDE.md`](STYLEGUIDE.md) · **How** it is verified: [`TESTING.md`](TESTING.md)
 
----
-
-## 1. Architecture
-
-```
-┌──────────────────────────────────┐        ┌──────────────────────────────────────┐
-│  iPhone (Expo development build) │        │  Supabase                            │
-│                                  │  HTTPS │                                      │
-│  expo-router screens (TS)        │───────▶│  Auth (anonymous sign-in)            │
-│  TanStack Query cache            │        │  Postgres + Row Level Security       │
-│  local notifications             │        │  Storage: item-photos, outfit-images │
-│  ┌────────────────────────────┐  │        └──────────────────────────────────────┘
-│  │ Swift module hanger-vision │  │
-│  │  Vision: cutout, OCR       │  │
-│  │  Foundation Models (AI)    │  │
-│  └────────────────────────────┘  │
-└──────────────────────────────────┘
-```
-
-- The app talks to Supabase directly with the **anon key** + user JWT. Every table is protected by RLS.
-- All image processing and AI run **on the device**. Only the original photo and the finished cutout are uploaded. There are no third-party API keys.
-- The service role key is never in the app; it is used only by CI for migrations.
-- Notifications are **local** (`expo-notifications`), so no push server is needed.
-
-### Folder structure
-
-```
-app/                  expo-router routes (screens only, thin)
-  (tabs)/
-    wardrobe/         index.tsx, [itemId].tsx
-    outfits/          index.tsx, builder.tsx, [outfitId].tsx
-    wishlist/         index.tsx, [wishId].tsx
-    stats/            index.tsx
-  add-item.tsx        modal
-  _layout.tsx
-src/
-  api/                Supabase queries and mutations (one file per table)
-  components/         reusable UI components
-  features/           feature logic (canvas, matching, cool-off, cost-per-wear)
-  lib/                supabase client, notifications, image helpers
-  theme/              colours, spacing, typography tokens (see DESIGN.md)
-  types/              generated DB types + zod schemas
-modules/
-  hanger-vision/      local Expo Module (Swift): Vision + Foundation Models bridge
-    ios/              HangerVisionModule.swift, ItemTagger.swift, ScreenshotReader.swift
-    src/              TypeScript API + types
-supabase/
-  migrations/         SQL migrations (timestamped, never edited after merge)
-  tests/              SQL / RLS tests
-__tests__/            Jest unit + component tests
-```
+Words used: *item* = a piece of clothing in the wardrobe; *wish* = an item on the wishlist; *cutout* = photo with the background removed; *AI* = Apple Intelligence on the device.
 
 ---
 
-## 2. Data model (Postgres)
+## 1. Global behaviour
 
-All tables have `id uuid primary key default gen_random_uuid()`, `user_id uuid not null references auth.users`, `created_at timestamptz default now()`.
+### 1.1 First launch and account
+- The app opens directly on the Wardrobe tab. There is no sign-up, onboarding or login screen (AC-0.1).
+- On first launch an anonymous account is created in the background. The same account is used after restarts and app updates (AC-0.2).
+- If the account cannot be created (offline, server down), a full-screen message says *"We couldn't connect. Check your internet connection and try again."* with a **Try again** button. The app never shows a blank screen or crashes.
+- Reinstalling the app or changing phones creates a new empty account (no account linking in the MVP — see non-goals).
 
-### `items` — clothes in the wardrobe
-| Column | Type | Notes |
+### 1.2 Navigation
+Four tabs: **Wardrobe · Outfits · Wishlist · Stats**. Settings opens from the gear icon on the Wardrobe tab. Add item, Add to wishlist and Edit item open as modal sheets.
+
+### 1.3 Screen states
+Every list screen has exactly four states:
+
+| State | Shown when | Content |
 |---|---|---|
-| `category` | enum `item_category` | `top`, `bottom`, `dress`, `outerwear`, `shoes`, `bag`, `accessory` |
-| `name` | text null | e.g. "White linen shirt" |
-| `brand` | text null | |
-| `size` | text null | free text ("M", "38", "W30 L32") |
-| `price_cents` | integer null | ≥ 0 |
-| `currency` | char(3) | default `EUR` |
-| `purchased_at` | date null | |
-| `seasons` | `season[]` | `spring`, `summer`, `autumn`, `winter` |
-| `colors` | text[] | hex values, max 3, detected then editable |
-| `photo_path` | text | original photo in Storage |
-| `cutout_path` | text null | background-removed PNG; null while processing or if it failed |
-| `processing_status` | enum | `pending`, `done`, `failed` |
-| `status` | enum | `active`, `archived` |
-| `source_wish_id` | uuid null | set when created from a wishlist item |
+| Loading | first fetch | spinner or shimmer tiles |
+| Empty | no data | one sentence + one action (copy in STYLEGUIDE §7) |
+| Error | fetch failed | "Something went wrong. Check your connection and try again." + **Try again** |
+| Content | data | the list; pull to refresh |
 
-### `outfits`
-| Column | Type | Notes |
+Errors never show codes or technical text (§5).
+
+### 1.4 AI suggestions (applies to every AI feature)
+1. AI runs only if the iPhone reports Apple Intelligence as *available*. Otherwise the feature silently uses its manual path; no error is shown (AC-1.9).
+2. A suggestion never overwrites a field the user has already changed.
+3. Every suggested field shows **✨ Suggested** until the user edits it.
+4. Nothing suggested is saved without the user pressing **Save** (the user always sees it first).
+5. If the AI does not answer within **10 s** or answers with an invalid value, the suggestion is dropped and the form stays as it is.
+6. Settings → Apple Intelligence shows one of four statuses: *On*, *Turned off*, *Getting ready*, *Not available on this iPhone*.
+
+### 1.5 Permissions
+| Permission | Asked when | If denied |
 |---|---|---|
-| `name` | text | |
-| `tags` | text[] | `work`, `casual`, `party`, `sport`, or custom |
-| `preview_path` | text | PNG snapshot of the canvas |
-
-### `outfit_items` — placement on the canvas
-| Column | Type | Notes |
-|---|---|---|
-| `outfit_id` | uuid → outfits (cascade) | |
-| `item_id` | uuid → items (cascade) | |
-| `x`, `y` | real | relative 0–1 to canvas size |
-| `scale` | real | 0.2–3 |
-| `rotation` | real | degrees |
-| `z_index` | integer | layer order |
-
-### `wishes` — wishlist
-| Column | Type | Notes |
-|---|---|---|
-| `name`, `brand`, `shop`, `url` | text null | |
-| `category` | `item_category` | needed for the match check |
-| `price_cents`, `currency` | | |
-| `photo_path`, `cutout_path`, `colors`, `processing_status` | | same as items |
-| `cooloff_days` | smallint | 7, 14 or 30 |
-| `decide_at` | timestamptz | `created_at + cooloff_days` |
-| `decision` | enum null | `bought`, `skipped` |
-| `decided_at` | timestamptz null | |
-
-### `brand_sizes`
-| Column | Type | Notes |
-|---|---|---|
-| `brand` | text | unique per user (case-insensitive) |
-| `category` | `item_category` null | null = all categories |
-| `size` | text | |
-
-### `wears` — wear log
-| Column | Type | Notes |
-|---|---|---|
-| `item_id` | uuid → items (cascade) | |
-| `worn_on` | date | unique (`item_id`, `worn_on`) — max one wear per item per day |
-| `outfit_id` | uuid null | set when logged through an outfit |
-
-### Row Level Security
-Every table: `enable row level security` + one policy per operation:
-`using (user_id = auth.uid())` and `with check (user_id = auth.uid())`.
-Storage buckets `item-photos` and `outfit-images` are private; object paths start with `{user_id}/`, and policies check `(storage.foldername(name))[1] = auth.uid()::text`.
-RLS is covered by SQL tests in `supabase/tests/` (user A can never read or write user B's rows).
+| Camera | first **Take photo** | alert "Camera access needed — you can allow it in Settings → Hanger"; library still works |
+| Photos | first **Choose from library** | same alert; camera still works |
+| Notifications | first wish is saved | wishes work; no reminder; Settings → **Allow reminders** opens iOS Settings |
 
 ---
 
-## 3. On-device processing: module `hanger-vision`
+## 2. Features
 
-Local Expo Module written in Swift. Minimum iOS: **17** (Vision subject lifting). Apple Intelligence features: **iOS 26+** on a device where `SystemLanguageModel.default.availability == .available`.
+### 2.1 Wardrobe (Epic 1 — US-1.4, US-1.6, US-1.7)
+**Grid.** Active items, newest first, 3 columns. Each tile shows the cutout (or the original photo if the cutout failed) on a muted square.
 
-### TypeScript API
-```ts
-isAIAvailable(): Promise<'available' | 'notSupported' | 'turnedOff' | 'notReady'>
-cutout(photoUri: string): Promise<{ uri: string }>            // PNG with transparency
-dominantColors(imageUri: string, max?: number): Promise<string[]> // hex, from non-transparent pixels
-tagItem(imageUri: string): Promise<ItemSuggestion>             // throws AI_UNAVAILABLE
-readScreenshot(imageUri: string): Promise<WishSuggestion>      // throws AI_UNAVAILABLE
+**Filters.** Three independent chip rows; tapping a selected chip clears it. Filters combine with AND.
+- *Category*: one of the 7 categories.
+- *Colour*: one chip per plain colour name present in the wardrobe (§3.6); shown only if the wardrobe has ≥ 2 colour names. An item matches if any of its colours has that name.
+- *Season*: an item matches if it has that season **or has no seasons** (= all year).
+- No match → "Nothing matches these filters." (filters stay visible).
+
+**Item detail.** Large image, colour dots with names, wear count, cost per wear (§3.1), last worn date, **Worn today**, facts (category, brand, size, price, bought on, seasons — empty seasons shown as "All year"), outfits that contain the item (US-2.5), and actions:
+- **Edit** → the same form as Add item.
+- **Archive (sold / donated)** → item leaves the grid and the outfit drawer but stays in money-spent statistics; **Move back to wardrobe** restores it.
+- **Delete** → confirmation *"Delete this item? It will also be removed from your outfits and stats."*; deletes the item, its wears and its places in outfits.
+- **Retry background removal** → shown only when background removal failed (§2.2).
+
+### 2.2 Add item (Epic 1 — US-1.1, 1.2, 1.3, 1.5, 1.8, 1.9)
+1. User taps **+** → *Take photo* or *Choose from library*. The library allows up to **20 photos** at once; they are processed one by one ("Item 2 of 5") and each can be **Skipped**.
+2. The photo is resized (§3.5) and the background is removed on the phone. While it runs, the preview shimmers and says "Removing background…".
+3. If no item is found in the photo, the original photo is kept with the note *"Couldn't find the item in the photo, so the original is kept."* — saving is still possible.
+4. Up to 3 colours are detected (§3.6) and filled in, marked **✨ Suggested**.
+5. If AI is available, category, a short name (≤ 4 words) and seasons are suggested (§1.4). Brand, size, price and purchase date are never guessed.
+6. Form fields and validation:
+
+| Field | Required | Rule | Error text |
+|---|---|---|---|
+| Category | yes | one of 7 | "Choose a category" |
+| Name | no | ≤ 80 chars | — |
+| Colours | no | 0–3; tap to remove, tap a swatch to add | — |
+| Seasons | no | any of 4; none = all year | — |
+| Brand | no | ≤ 60 chars; shows "Your *Brand* size: *X*" if a brand size is saved (§2.7) | — |
+| Size | no | ≤ 20 chars | — |
+| Price | no | number ≥ 0; accepts "49.99", "49,99", "€ 49", "1 299" | "Enter a price like 49.99" |
+| Bought on | no | YYYY-MM-DD | "Use the format 2026-11-26" |
+
+7. **Save** uploads the photo and cutout, creates the item and closes the sheet (or moves to the next photo). On failure: alert *"Couldn't save — Check your connection and try again."*; the form keeps its values.
+
+### 2.3 Outfits (Epic 2 — US-2.1 … 2.5)
+**Builder.** Canvas on the top half, item drawer (category chips + horizontal list of active items) below.
+- Tap an item in the drawer → it is placed on the canvas, on top of all others, slightly offset from the previous one, and selected.
+- One finger drags; two fingers pinch (scale **0.2–3×**) and rotate — simultaneously. Items stay inside the canvas.
+- Tap an item → selected (dashed outline); toolbar: **Bring forward**, **Send back**, **Remove**. Tap the empty canvas → deselect.
+- **Save** (disabled while the canvas is empty) → sheet with *Name* (required, ≤ 60) and *Tags* (work, casual, party, sport + custom tags, normalised to lower-case-with-dashes). A snapshot of the canvas (without selection outline) is stored as the preview.
+- Editing an outfit opens the builder with all items in their saved positions; saving replaces the old version.
+
+**Gallery.** 2 columns: preview, name, "*n* items · tags". Tag chips filter the gallery.
+**Outfit detail.** Preview, name, tags, **Worn today** (logs every item of the outfit), the items (tap → item detail), **Edit**, **Delete** (*"Your clothes stay in the wardrobe."*).
+
+### 2.4 Wishlist (Epic 3 — US-3.1 … 3.6)
+**Ways to add a wish:**
+
+| Entry | What gets filled in |
+|---|---|
+| **Photo / From library** | image → cutout + colours (like §2.2) |
+| **Shop screenshot** | image → cutout + colours; text on the screenshot is read: price always (pattern "€49.99", "39,95 EUR"); with AI also brand, product name and category (§1.4) |
+| **Paste link** | link from the clipboard; shop name from the domain ("zalando.sk" → "Zalando"); no link → alert "No link on the clipboard" |
+| **Share from Safari** (or any app) → **Save to Hanger** | the app opens Add to wishlist with the link, the shop, and the page title as name (shop suffix removed: "Linen shirt \| Zara Slovakia" → "Linen shirt"); a shared image is processed like a photo |
+| Deep link `hanger://add-wish?url=…` | same as a shared link (for Shortcuts) |
+
+Fields: Category (required), Name, Brand (with brand-size hint), Price, Link (must start with http:// or https:// — "Paste a full link starting with https://"), Shop, **Wait before deciding** 7 / 14 / 30 days (default from Settings, initially 14). A photo is optional, but only a wish with a photo can be marked **Bought** (the wardrobe needs an image).
+
+**List.** Sections, empty sections hidden:
+1. **Decide now** — waiting time is over (badge "Decide now").
+2. **Waiting** — badge "*n* days left", soonest first.
+3. **History** — bought / skipped, newest decision first.
+Above the list: *"You saved €X by waiting."* when X > 0 (§3.3).
+
+**Wish detail.** Image, name, brand · price · shop, "Your *brand* size: *X*", **Open in shop ↗** (in-app browser), **Match check** card (§3.2), the decision area (§2.5) and **Remove from wishlist**.
+
+### 2.5 Cool-off and decision (Epic 4 — US-4.1 … 4.4)
+- Before the decision time, the detail shows the countdown, "We'll remind you when it's time to decide." and **Decide early?**. Bought / Skip appear only after that extra tap — friction on purpose.
+- At the reminder time (§3.3) a notification says **"Still want it?"** with brand, name and price. Tapping it opens the wish.
+- **Skip** (label "Skip — save €89") → decision *skipped*, the price counts as saved, a confirmation "Nice! You saved €89." is shown.
+- **Bought** → a wardrobe item is created from the wish (category, name, brand, price, currency, photo, cutout, colours, purchase date = today); the wish moves to History as *Bought*. The user does not enter anything twice.
+- Deciding or removing a wish cancels its reminder.
+
+### 2.6 Wears and stats (Epic 5 — US-5.1 … 5.4)
+- **Worn today** on an item or an outfit logs today's date (local time) for the item(s). Pressing it again the same day removes today's wear (undo). An item can be worn at most once per day.
+- **Stats** tab: tiles *Spent*, *Saved by waiting*, *Avg cost per wear*, *Wears logged*; *Most worn* (top 5 with counts); *Never worn* (active items without wears, with price); **wear calendar** (month view, Monday first, days with wears filled; ‹ › change month). Tapping a day lists what was worn and offers **Remove these wears**.
+
+### 2.7 Settings and privacy
+- Apple Intelligence status (§1.4).
+- Default waiting time for new wishes (7 / 14 / 30), stored on this device.
+- **Allow reminders** (asks, or opens iOS Settings if denied before).
+- **My sizes by brand**: brand + size, optionally for one category ("Zara · Shoes: 39"). Lookup prefers the category-specific size, then the brand-wide size; brand matching ignores case and spaces. Duplicate brand+category → "Already saved".
+- **Delete all my data** → confirmation → deletes all items, outfits, wishes, wears, sizes, all photos and all scheduled reminders. Cannot be undone.
+
+---
+
+## 3. Business rules and formulas
+
+### 3.1 Cost per wear
 ```
-
-### Add-item pipeline
-1. Resize the photo (max 1600 px) → upload the original to Storage, row created with `processing_status = 'pending'`.
-2. `cutout()` → Vision `VNGenerateForegroundInstanceMaskRequest`, keep the largest instance, crop to its bounds. Upload as `{user_id}/{id}_cutout.png`. If no subject is found → keep the original photo, `processing_status = 'failed'`, show "Retry".
-3. `dominantColors()` → up to **3 colours**, k-means on a 64×64 downscale, ignoring clusters < 8 % of pixels.
-4. If `isAIAvailable() === 'available'` → `tagItem(cutout)` and pre-fill the form. Otherwise the form stays empty except colours.
-5. Save → `processing_status = 'done'`.
-
-### `tagItem` — Foundation Models
-Guided generation into a `@Generable` Swift struct, so the output is always valid:
-```swift
-@Generable struct ItemSuggestion {
-  @Guide(.anyOf(["top","bottom","dress","outerwear","shoes","bag","accessory"])) var category: String
-  @Guide(description: "Short name, max 4 words, e.g. 'White linen shirt'") var name: String
-  @Guide(.anyOf(["spring","summer","autumn","winter"]), .count(1...4)) var seasons: [String]
-  @Guide(description: "Material if clearly visible, else empty") var material: String
-}
+costPerWear(item) = price_cents / max(wearCount, 1)        rounded to whole cents
 ```
-- Instructions: *"You tag clothing photos for a wardrobe app. Describe only what is visible. Never guess brand or size."*
-- The image is passed as a multimodal prompt (iOS 27). On iOS 26 (text only), Vision `VNClassifyImageRequest` labels are passed as text instead.
-- Timeout 10 s → on timeout or error the form is simply left for manual input. AI errors are never shown as blocking errors.
-- Suggestions are visually marked ("✨ Suggested") until the user confirms or edits them.
+- No price → "—". Shown in the item's currency; whole amounts without decimals ("€89"), otherwise 2 decimals ("€49.99").
+- *Avg cost per wear* (Stats) = mean of costPerWear over all items **with a price**, archived included.
+- *Spent* = sum of prices of all items, archived included.
 
-### `readScreenshot` — wishlist
-Vision OCR (`VNRecognizeTextRequest`, accurate) → recognised lines → Foundation Models guided generation into `WishSuggestion { brand, name, price, currency }`. The product image is cropped with `cutout()` from the same screenshot.
+### 3.2 Match check (wish → wardrobe)
+Compared against **active** items only.
+- **Similar** = same category **and** min ΔE2000 between any wish colour and any item colour **≤ 12**. Sorted by that distance, max **6**. If ≥ 1 → warning *"⚠ You already own something similar"*, else "Nothing similar in your wardrobe."
+- **Goes with** = items of another *slot* with at least one compatible colour pair (or with no colours on either side). Slots: a dress fills top + bottom, so dresses don't "go with" tops/bottoms and vice versa; items of the same category never "go with" each other.
+- **Compatible colours** = either colour is *neutral*, or hue distance < 30° (analogous), or 150°–210° (complementary).
+- **Neutral** = saturation < 15 %, or lightness < 12 % or > 92 %, or beige (hue 25–50°, s < 50 %, l > 60 %), or navy (hue 210–250°, l < 30 %).
+- **Score** = number of "goes with" items → label: 0 "Doesn't match much yet", 1–4 "Goes with a few things", ≥ 5 "Goes with lots of your wardrobe".
+
+### 3.3 Cool-off
+```
+decide_at   = created_at + cooloff_days            (cooloff_days ∈ {7, 14, 30})
+daysLeft    = ceil((decide_at − now) / 24 h), 0 if past
+reminder_at = 18:00 local time on decide_at's day, or decide_at itself if it is later than 18:00;
+              no reminder if reminder_at is in the past
+moneySaved  = Σ price_cents of wishes with decision = skipped
+```
+Labels: "*n* days left" / "1 day left" / "Decide now".
+
+### 3.4 Wears
+- One wear = (item, local calendar date). Unique per item per day; logging twice is a no-op.
+- An outfit wear creates one wear per item and remembers the outfit.
+- Deleting an item deletes its wears; deleting an outfit keeps the wears.
+
+### 3.5 Images
+- Before upload: longest side ≤ 1600 px, JPEG quality 0.8. Cutouts are PNG with transparency.
+- Images are private to the user (signed links valid 1 hour, cached on the device).
+
+### 3.6 Colours
+- Up to **3** dominant colours from the cutout's opaque pixels (k-means, k = 5, 64×64 sample); clusters under **8 %** of pixels are ignored; clusters closer than ΔE 8 are merged; biggest first.
+- *Plain colour name* = nearest (ΔE2000) of 16 named colours: black, white, grey, beige, brown, navy, blue, light blue, green, olive, yellow, orange, red, burgundy, pink, purple. Used for filters, AI prompts and accessibility labels.
+- Colours edited by the user are never overwritten by a later re-detection.
 
 ---
 
 ## 4. Screens
 
-| Route | Screen | Main content |
+| Route | Screen | Spec |
 |---|---|---|
-| `/(tabs)/wardrobe` | Wardrobe | 3-column grid of cutouts, filter chips (category, colour, season), FAB "+" |
-| `/add-item` | Add item (modal) | Camera / Library choice → preview → form (category required, rest optional) |
-| `/(tabs)/wardrobe/[itemId]` | Item detail | Large image, details, wear count, cost per wear, "Worn today", outfits with this item, edit / archive / delete |
-| `/(tabs)/outfits` | Outfit gallery | 2-column grid of previews, tag filter, "New outfit" |
-| `/(tabs)/outfits/builder` | Outfit builder | Canvas (top 65 %), item drawer with category tabs (bottom), save sheet |
-| `/(tabs)/outfits/[outfitId]` | Outfit detail | Preview, items list, "Worn today", edit, delete |
-| `/(tabs)/wishlist` | Wishlist | Sections "Waiting" (with countdown) and "Decide now", history of bought / skipped |
-| `/(tabs)/wishlist/[wishId]` | Wish detail | Image, price, link, size hint, **Match check**, Bought / Skip buttons when due |
-| `/(tabs)/stats` | Stats | Money spent, money saved, avg cost per wear, most worn, never worn, wear calendar |
-| `/settings` | Settings | Brand sizes, currency, default cool-off, notifications, delete all data |
-
-Each list screen has defined **empty**, **loading** (skeleton) and **error** (retry) states.
-
----
-
-## 5. Business rules
-
-### Cost per wear
-```
-costPerWear(item) = price / max(wearCount, 1)
-```
-- No price → show "—".
-- Shown with the currency, rounded to 2 decimals.
-
-### Match check (wishlist → wardrobe)
-For a wish `w` and every active item `i`:
-- **Similar items** = items with the same `category` **and** at least one colour within ΔE (CIEDE2000) ≤ 12 of a colour of `w`. Sorted by colour distance, max 6 shown.
-  If ≥ 1 similar item exists, show the warning "You already own something similar".
-- **Goes with** = items of a *different* category whose colours are "compatible" with `w`:
-  a colour pair is compatible if either colour is neutral (saturation < 15 % or black / white / grey / beige / navy range), or the hue difference is < 30° (analogous) or 150–210° (complementary).
-- **Match score** = number of "goes with" items. Label: 0 → "Doesn't match much yet", 1–4 → "Goes with a few things", 5+ → "Goes with lots of your wardrobe".
-
-### Cool-off
-- `decide_at = created_at + cooloff_days`. A local notification is scheduled for `decide_at` at 18:00 local time.
-- Before `decide_at`, Bought / Skip buttons are hidden behind "Decide early?" (one extra tap, on purpose).
-- **Bought** → create an `items` row copying category, brand, price, photo, cutout, colours; set `source_wish_id`; `decision = bought`.
-- **Skipped** → `decision = skipped`; the price is added to "Money saved".
-- Deleting a wish cancels its notification. Notification IDs are stored locally (AsyncStorage) by `wish.id`.
-
-### Wears
-- "Worn today" on an item → upsert into `wears` for today.
-- "Worn today" on an outfit → one wear for each of its items, with `outfit_id`.
-- A wear can be removed from the calendar.
-
-### Images
-- Before upload, resize to max 1600 px on the long side, JPEG quality 0.8.
-- Cutouts are PNG. Display uses `expo-image` with disk cache.
+| `/(tabs)/wardrobe` | Wardrobe grid + filters | §2.1 |
+| `/(tabs)/wardrobe/[itemId]` | Item detail | §2.1 |
+| `/add-item` (modal) | Add item | §2.2 |
+| `/edit-item/[id]` (modal) | Edit item | §2.1, §2.2 |
+| `/(tabs)/outfits` | Outfit gallery | §2.3 |
+| `/(tabs)/outfits/builder` | Outfit builder (`?outfitId=` to edit) | §2.3 |
+| `/(tabs)/outfits/[outfitId]` | Outfit detail | §2.3 |
+| `/(tabs)/wishlist` | Wishlist | §2.4 |
+| `/(tabs)/wishlist/[wishId]` | Wish detail + decision | §2.4, §2.5 |
+| `/add-wish` (modal) | Add to wishlist (`?url=&title=&image=`) | §2.4 |
+| `/(tabs)/stats` | Stats + wear calendar | §2.6 |
+| `/settings` | Settings | §2.7 |
 
 ---
 
-## 6. Non-functional requirements
+## 5. Non-functional requirements
 
-- Wardrobe grid scrolls smoothly with 300 items (FlashList or FlatList with fixed item size).
-- Outfit canvas runs gestures on the UI thread (Reanimated worklets).
-- Accessibility: every button has an `accessibilityLabel`; Dynamic Type supported; contrast AA.
-- Privacy: no analytics SDK in the MVP; "Delete all my data" removes all rows and files.
-- Errors are shown to the user in plain language and never as raw error codes.
-
----
-
-## 7. Testing
-
-| Level | Tool | What |
+| Area | Requirement | Checked by |
 |---|---|---|
-| Unit | Jest | cost per wear, match check (colour distance, compatibility), cool-off dates, zod schemas |
-| Component | React Native Testing Library | item form validation, wishlist decision flow, empty states |
-| Database | SQL tests (`supabase test db`) | RLS isolation between two users, constraints |
-| Native module | XCTest in `modules/hanger-vision/ios/Tests` | cutout on sample photos, colour extraction, `@Generable` decoding |
-| AI quality | Fixed set of 30 sample photos + expected category | auto-tag accuracy ≥ 80 %, run manually before each release |
-| Manual | Development build on a real iPhone (one with and one without Apple Intelligence) | camera, cutout, auto-tag + fallback, notifications, canvas gestures (checklist in each PR) |
+| Speed | Adding an item (photo → saved) ≤ 30 s on iPhone 15; 20 items in ≤ 10 min | device checklist |
+| Smoothness | Wardrobe grid scrolls without dropped frames with 300 items; canvas gestures run on the UI thread | device checklist |
+| Offline | No crash without network; every failed save shows a retryable message and keeps the input | E2E smoke + device |
+| Privacy | Photos processed on the device; no analytics SDK; data visible only to its owner (RLS); "Delete all my data" removes rows, files and reminders | RLS tests, code review |
+| Accessibility | Every control has an accessibility label; Dynamic Type up to 180 %; text contrast ≥ 4.5:1 in light and dark mode | unit test (contrast), device checklist |
+| Errors | Plain-language messages only, never codes | code review |
+| Compatibility | iOS 17+; AI features iOS 26+ with Apple Intelligence; app fully usable without AI | CI iOS build, device checklist |
 
-CI (GitHub Actions) on every push and PR: `npm ci` → `npm run lint` → `npm run typecheck` → `npm test`. On `main`: apply migrations to Supabase, then `eas update --channel main` (JS changes). Changes in `modules/` need a new `eas build --profile development`.
+---
+
+## 6. Traceability
+
+| Epic | Stories | Spec | Code (main files) | Tests |
+|---|---|---|---|---|
+| 0 Foundation | US-0.1 – 0.3 | §1.1 | `src/lib/auth.tsx`, `supabase/migrations`, `.github/workflows` | `rls_test.sql`, Maestro smoke |
+| 1 Wardrobe | US-1.1 – 1.9 | §2.1, §2.2, §3.5, §3.6 | `app/add-item.tsx`, `src/features/{items,color,vision}.ts`, `modules/hanger-vision` | `items`, `color`, `vision`, `components` |
+| 2 Outfits | US-2.1 – 2.5 | §2.3 | `app/(tabs)/outfits/*`, `src/components/outfit-canvas.tsx`, `src/features/outfits.ts` | `outfits` |
+| 3 Wishlist | US-3.1 – 3.6 | §2.4, §3.2 | `app/add-wish.tsx`, `src/features/{match,share,wish-form}.ts` | `wishlist`, `share`, `money`, Maestro `wishlist-link` |
+| 4 Cool-off | US-4.1 – 4.4 | §2.5, §3.3 | `src/features/cooloff.ts`, `src/lib/notifications.ts`, `src/api/wishes.ts` | `wishlist` |
+| 5 Wears & stats | US-5.1 – 5.4 | §2.6, §3.1, §3.4 | `src/features/wear-stats.ts`, `app/(tabs)/stats` | `wear-stats` |
