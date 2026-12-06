@@ -102,25 +102,52 @@ jobs:
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
       - name: Smoke test (no backend needed)
-        run: maestro --device "$SIM_UDID" test .maestro/smoke --format junit --output maestro-smoke.xml
+        run: |
+          set -o pipefail
+          maestro --device "$SIM_UDID" test .maestro/smoke --format junit --output maestro-smoke.xml 2>&1 | tee maestro-smoke.log
 
       - name: E2E flows (needs E2E_SUPABASE_URL / E2E_SUPABASE_ANON_KEY secrets)
         if: env.HAS_E2E_BACKEND == 'true'
-        run: maestro --device "$SIM_UDID" test .maestro/flows --format junit --output maestro-flows.xml
-
-      - name: Report E2E failures
-        if: failure()
         run: |
-          for f in maestro-*.xml; do
+          set -o pipefail
+          maestro --device "$SIM_UDID" test .maestro/flows --format junit --output maestro-flows.xml 2>&1 | tee maestro-flows.log
+
+      # What was on screen, what Maestro said and what the app logged — as public annotations.
+      - name: Report E2E failures
+        if: failure() && env.SIM_UDID != ''
+        run: |
+          for f in maestro-*.log; do
             [ -f "$f" ] || continue
-            python3 - "$f" <<'PY'
-          import sys, xml.etree.ElementTree as ET
-          for case in ET.parse(sys.argv[1]).iter('testcase'):
-              for fail in list(case.iter('failure')) + list(case.iter('error')):
-                  msg = (fail.get('message') or fail.text or '').strip().replace('\n', ' ')[:300]
-                  print(f"::error title=E2E {case.get('name')}::{msg}")
-          PY
+            grep -vE '^[[:space:]]*$' "$f" | tail -n 25 | while IFS= read -r l; do echo "::error title=$f::$l"; done
           done
+          TEXTS=$(maestro --device "$SIM_UDID" hierarchy 2>/dev/null | python3 -c "
+          import json, sys
+          out = []
+          def walk(n):
+              a = n.get('attributes', {})
+              for k in ('text', 'accessibilityText', 'hintText'):
+                  v = (a.get(k) or '').strip()
+                  if v and v not in out:
+                      out.append(v)
+              for c in n.get('children', []):
+                  walk(c)
+          try:
+              walk(json.load(sys.stdin))
+          except Exception as e:
+              out.append(f'hierarchy unavailable: {e}')
+          print(' | '.join(out)[:900])")
+          echo "::error title=Screen texts::$TEXTS"
+          if xcrun simctl spawn "$SIM_UDID" launchctl list | grep -q com.nikitaiatskin.hanger; then
+            echo "::error title=App process::running"
+          else
+            echo "::error title=App process::not running (crashed or never started)"
+          fi
+          xcrun simctl spawn "$SIM_UDID" log show --last 10m --style compact \
+            --predicate 'process == "Hanger"' 2>/dev/null |
+            grep -iE "error|exception|fatal|crash|unhandled|invariant|redbox" | tail -n 20 |
+            while IFS= read -r l; do echo "::error title=App log::${l:0:400}"; done
+          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i hanger | head -3 |
+            while IFS= read -r l; do echo "::error title=Crash report::$l"; done
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -129,6 +156,7 @@ jobs:
           path: |
             xcodebuild.log
             maestro-*.xml
+            maestro-*.log
             ~/.maestro/tests/**
           if-no-files-found: ignore
 
