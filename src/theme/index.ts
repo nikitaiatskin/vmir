@@ -1,6 +1,6 @@
 import { useColorScheme } from 'react-native';
 
-/** Colour tokens from DESIGN.md §2. */
+/** Colour tokens from STYLEGUIDE.md §2. */
 const light = {
   bg: '#FAF8F5',
   surface: '#FFFFFF',
@@ -33,12 +33,12 @@ const dark: typeof light = {
 
 export type Colors = typeof light;
 
-/** Spacing scale from DESIGN.md §4. */
+/** Spacing scale from STYLEGUIDE.md §4. */
 export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32, xxxl: 48 } as const;
 
 export const radius = { tile: 12, sheet: 20, pill: 999 } as const;
 
-/** Typography from DESIGN.md §3. Serif on iOS is "New York" via the system serif family. */
+/** Typography from STYLEGUIDE.md §3. Serif on iOS is "New York" via the system serif family. */
 export const type = {
   display: { fontFamily: 'ui-serif', fontSize: 34, lineHeight: 40, fontWeight: '600' },
   title: { fontFamily: 'ui-serif', fontSize: 22, lineHeight: 28, fontWeight: '600' },

@@ -16,7 +16,7 @@ import { useSignedUrls } from '@/lib/images';
 import { useTheme } from '@/theme';
 import { categoryLabel } from '@/types/domain';
 
-/** Item detail (SPEC §4): wears, cost per wear (US-5.2), outfits with this item (US-2.5). */
+/** Item detail (SPEC §2.1): wears, cost per wear (US-5.2), outfits with this item (US-2.5). */
 export default function ItemDetailScreen() {
   const { itemId } = useLocalSearchParams<{ itemId: string }>();
   const { colors, space, radius } = useTheme();

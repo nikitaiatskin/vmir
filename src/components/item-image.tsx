@@ -4,7 +4,7 @@ import { Animated, View, type ViewStyle } from 'react-native';
 
 import { useTheme } from '@/theme';
 
-/** Image tile: cutout on the muted background (DESIGN.md §5 ItemTile). */
+/** Image tile: cutout on the muted background (STYLEGUIDE.md §5 ItemTile). */
 export function ItemImage({
   url,
   cacheKey,

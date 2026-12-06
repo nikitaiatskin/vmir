@@ -12,7 +12,7 @@ import { useTheme } from '@/theme';
 import type { WishRow } from '@/types/database';
 import { categoryLabel } from '@/types/domain';
 
-/** Wishlist: "Decide now", "Waiting" with countdown, and history (SPEC §4). */
+/** Wishlist: "Decide now", "Waiting" with countdown, and history (SPEC §2.4). */
 export default function WishlistScreen() {
   const { colors, space, radius } = useTheme();
   const { data, isLoading, isError, refetch, isRefetching } = useWishes();

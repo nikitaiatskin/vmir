@@ -15,7 +15,7 @@ import { useTheme } from '@/theme';
 
 type Variant = 'display' | 'title' | 'body' | 'label' | 'number' | 'muted';
 
-/** Text that always uses theme tokens (DESIGN.md §3). */
+/** Text that always uses theme tokens (STYLEGUIDE.md §3). */
 export function T({ variant = 'body', style, ...rest }: TextProps & { variant?: Variant }) {
   const { colors, type } = useTheme();
   const base =
@@ -47,7 +47,7 @@ type ButtonProps = Omit<PressableProps, 'children'> & {
   style?: ViewStyle;
 };
 
-/** Pill button (DESIGN.md §5 PrimaryButton). */
+/** Pill button (STYLEGUIDE.md §5 PrimaryButton). */
 export function Button({
   label,
   kind = 'primary',
@@ -89,7 +89,7 @@ export function Button({
   );
 }
 
-/** Empty state with one sentence and one action (DESIGN.md §7). */
+/** Empty state with one sentence and one action (STYLEGUIDE.md §7). */
 export function EmptyState({
   text,
   action,
@@ -113,7 +113,7 @@ export function EmptyState({
   );
 }
 
-/** Error state with retry. Never shows raw error codes (SPEC §6). */
+/** Error state with retry. Never shows raw error codes (SPEC §5). */
 export function ErrorState({ onRetry }: { onRetry: () => void }) {
   return (
     <EmptyState
@@ -133,7 +133,7 @@ export function Loading() {
   );
 }
 
-/** Horizontally scrolling filter chips (DESIGN.md §5 FilterChips). */
+/** Horizontally scrolling filter chips (STYLEGUIDE.md §5 FilterChips). */
 export function Chips<V extends string>({
   options,
   value,

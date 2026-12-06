@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 
 import type { CooloffDays } from '@/types/domain';
 
-/** Small per-device preferences (SPEC §4 Settings). */
+/** Small per-device preferences (SPEC §2.7). */
 export type Settings = { defaultCooloff: CooloffDays };
 
 const KEY = 'settings';

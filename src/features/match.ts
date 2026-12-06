@@ -2,7 +2,7 @@ import type { ItemCategory, ItemRow } from '@/types/database';
 
 import { colorsCompatible, deltaE2000 } from './color';
 
-/** ΔE (CIEDE2000) at or below this counts as "the same colour" (SPEC §5). */
+/** ΔE (CIEDE2000) at or below this counts as "the same colour" (SPEC §3.2). */
 export const SIMILAR_DELTA_E = 12;
 export const MAX_SIMILAR = 6;
 

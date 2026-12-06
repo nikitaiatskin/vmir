@@ -1,4 +1,4 @@
-/** Cool-off timer rules (SPEC §5 Cool-off, US-4.1 – US-4.4). */
+/** Cool-off timer rules (SPEC §3.3, US-4.1 – US-4.4). */
 
 const DAY = 24 * 60 * 60 * 1000;
 

@@ -1,4 +1,4 @@
-/** Outfit canvas logic (SPEC §2 outfit_items, US-2.2). Pure and unit tested. */
+/** Outfit canvas logic (ARCHITECTURE §3 outfit_items, US-2.2). Pure and unit tested. */
 
 export type Placement = {
   key: string;

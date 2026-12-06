@@ -9,7 +9,7 @@ export function wearCounts(wears: readonly Wear[]): Map<string, number> {
   return m;
 }
 
-/** costPerWear = price / max(wearCount, 1); null when there is no price (SPEC §5). */
+/** costPerWear = price / max(wearCount, 1); null when there is no price (SPEC §3.1). */
 export function costPerWear(priceCents: number | null, wearCount: number): number | null {
   if (priceCents == null) return null;
   return Math.round(priceCents / Math.max(wearCount, 1));

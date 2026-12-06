@@ -3,7 +3,7 @@ import { Pressable } from 'react-native';
 
 import { useTheme } from '@/theme';
 
-/** Floating "+" button (DESIGN.md §5 FAB). */
+/** Floating "+" button (STYLEGUIDE.md §5 FAB). */
 export function Fab({
   label,
   onPress,

@@ -1,4 +1,4 @@
--- Hanger initial schema (SPEC.md §2).
+-- Hanger initial schema (ARCHITECTURE.md §3).
 -- Every table belongs to one user and is protected by Row Level Security.
 
 -- ─── Enums ───────────────────────────────────────────────────────────────────
@@ -87,7 +87,7 @@ alter table public.items
   add constraint items_source_wish_fk
   foreign key (source_wish_id) references public.wishes (id) on delete set null;
 
--- decide_at = created_at + cooloff_days (SPEC §5 Cool-off)
+-- decide_at = created_at + cooloff_days (SPEC §3.3)
 create function public.set_wish_decide_at() returns trigger
 language plpgsql as $$
 begin
@@ -194,7 +194,7 @@ create policy "own_files_delete" on storage.objects for delete to authenticated
   using (bucket_id in ('item-photos', 'outfit-images')
          and (storage.foldername(name))[1] = (select auth.uid())::text);
 
--- ─── "Delete all my data" (SPEC §6) ──────────────────────────────────────────
+-- ─── "Delete all my data" (SPEC §2.7) ──────────────────────────────────────────
 -- Rows cascade from items/outfits/wishes; storage files are removed by the app first.
 create function public.delete_my_data() returns void
 language sql security invoker as $$

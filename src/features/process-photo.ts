@@ -9,7 +9,7 @@ export type ProcessedPhoto = {
 };
 
 /**
- * On-device add-item pipeline (SPEC §3): resize → background removal → colours.
+ * On-device add-item pipeline (ARCHITECTURE §4.2): resize → background removal → colours.
  * Never throws for Vision problems: a failed cutout keeps the original photo.
  */
 export async function processPhoto(uri: string, width?: number, height?: number) {

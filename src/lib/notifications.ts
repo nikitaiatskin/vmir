@@ -5,7 +5,7 @@ import { reminderDate } from '@/features/cooloff';
 import { formatMoney } from '@/features/money';
 import type { WishRow } from '@/types/database';
 
-/** Local cool-off reminders (SPEC §5): no push server, IDs stored by wish id. */
+/** Local cool-off reminders (SPEC §3.3, ARCHITECTURE §6): no push server, IDs stored by wish id. */
 
 const KEY = 'cooloff-notification-ids';
 

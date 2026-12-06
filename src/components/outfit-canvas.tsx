@@ -21,7 +21,7 @@ export type CanvasSize = { width: number; height: number };
 export const BASE_TILE = 0.42;
 
 /**
- * Outfit canvas (DESIGN.md §6): drag, pinch and rotate run on the UI thread (Reanimated),
+ * Outfit canvas (STYLEGUIDE.md §6): drag, pinch and rotate run on the UI thread (Reanimated),
  * and the final position is committed to React state when the gesture ends.
  */
 export function OutfitCanvas({

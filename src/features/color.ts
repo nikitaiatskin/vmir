@@ -1,5 +1,5 @@
 /**
- * Colour maths for Hanger (SPEC.md §3 and §5).
+ * Colour maths for Hanger (SPEC §3.2, §3.6 and ARCHITECTURE §4.2).
  * Pure functions only: everything here is unit tested.
  */
 
@@ -106,7 +106,7 @@ export function deltaE2000(a: string, b: string): number {
 
 /**
  * Neutral colours go with everything: low saturation (greys, black, white),
- * plus beige and navy ranges (SPEC.md §5 Match check).
+ * plus beige and navy ranges (SPEC §3.2).
  */
 export function isNeutral(hex: string): boolean {
   const [h, s, l] = rgbToHsl(hexToRgb(hex));
