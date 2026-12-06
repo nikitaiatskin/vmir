@@ -12,10 +12,13 @@ An iPhone app that keeps your whole wardrobe in your pocket, so every new purcha
 ## Docs
 | File | What's inside |
 |---|---|
-| [`project.md`](project.md) | Problem, users, MVP, non-goals, tech stack, epics and user stories |
-| [`SPEC.md`](SPEC.md) | Architecture, data model, screens, business rules, testing |
-| [`DESIGN.md`](DESIGN.md) | Colours, typography, components, screen layouts |
-| [`CLAUDE.md`](CLAUDE.md) | Engineering rules and workflow for contributors and Claude Code |
+| [`project.md`](project.md) | Problem, users, MVP, non-goals, tech stack, user stories with acceptance criteria |
+| [`PLAN.md`](PLAN.md) | The 11 build steps: tasks, files, definition of done, verification, risks |
+| [`SPEC.md`](SPEC.md) | Functional specification: behaviour, rules and formulas, screens, non-functional requirements |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Technical design: data model, security, native module, share extension, CI |
+| [`STYLEGUIDE.md`](STYLEGUIDE.md) | Visual style: colours, typography, components, layouts |
+| [`TESTING.md`](TESTING.md) | What is verified where (agent, CI on macOS, device) and the device checklist |
+| [`CLAUDE.md`](CLAUDE.md) | Engineering rules and the verification loop for contributors and AI agents |
 
 ## Tech stack
 Expo SDK 58 development build (React Native 0.88, TypeScript) · Swift Expo Module `hanger-vision` (Vision + Apple Intelligence Foundation Models) · expo-router native tabs · Supabase (Postgres + RLS, anonymous auth, Storage) · TanStack Query · Reanimated + Gesture Handler v3 · Jest + Testing Library · GitHub Actions · EAS
@@ -70,12 +73,8 @@ npx supabase test db               # RLS tests (needs local Supabase)
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck, Jest and the RLS tests on every push and PR. On `main` it can also apply migrations and publish an EAS Update when these repository secrets are set: `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `SUPABASE_PROJECT_REF`, `EXPO_TOKEN`, `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
 
 ## Status
-✅ Steps 1–11 of the release plan are implemented on branch `mvp`.
+✅ Steps 1–11 are implemented on branch `mvp`. See `TESTING.md` for what is verified where.
 
-Verified without a Mac: ESLint, TypeScript, 75 Jest tests, the iOS JavaScript bundle (`expo export`), iOS prebuild with the Swift module autolinked, and the migration + RLS tests on Postgres.
-
-**Not verified yet — needs a Mac and an iPhone:**
-- compiling the Swift module in Xcode and running Vision / Apple Intelligence on a device;
-- the manual checklist: camera, cutout, auto-tag and its fallback, reminders, canvas gestures.
-
-**Known limits of the MVP:** link sharing works by "Paste link" or `hanger://add-wish?url=…` (a Share Extension comes later); auto-tagging sends Vision labels and colour names to the on-device model rather than the image itself.
+- Verified automatically on every push: lint, TypeScript, Jest (unit + component), migrations + pgTAP tests, **iOS build in Xcode on macOS** (Swift module + share extension) and a **simulator smoke test**.
+- Simulator E2E flows run once the `E2E_SUPABASE_*` secrets are set (`TESTING.md` §3).
+- Still needs a person with an iPhone: the device checklist in `TESTING.md` §4 (camera, Apple Intelligence quality, notifications, Safari share sheet, gestures).
